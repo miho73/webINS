@@ -31,7 +31,7 @@ const resultMessage: Record<ConnectionResultCode, { label: string; description: 
     },
     [ConnectionResult.WAITING_TIMEOUT]: {
         label: "대기 상태 응답 없음",
-        description: "아두이노의 STATUS:WAITING 응답을 제한 시간 내에 받지 못했습니다.",
+        description: "아두이노의 STATUS:WAITING 응답을 제한 시간 내에 받지 못했습니다. 아두이노의 RESET 버튼을 눌러주세요.",
     },
     [ConnectionResult.OPEN_FAILED]: {
         label: "시리얼 포트 열기 실패",

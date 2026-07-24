@@ -33,9 +33,9 @@ type ScalarSample = {
     value: number;
 };
 
-type PaintSelection = {
-    axis: AxisKey;
-    markers: ScalarSample[];
+type TimeRange = {
+    endTime: number;
+    startTime: number;
 };
 
 type IntegratedMotion = {
@@ -58,7 +58,7 @@ type GraphHoverState = {
     y: number;
 };
 
-const MAX_SAMPLES = 360;
+const MAX_SAMPLES = 50 * 120; // 50 Hz device TX × 120 s: hold a full user-terminated run, not just ~7 s
 const INTEGRATION_SAMPLE_RATE = 200;
 const INTEGRATION_DT = 1 / INTEGRATION_SAMPLE_RATE;
 const GRAPH_WIDTH = 420;
@@ -84,13 +84,13 @@ export function Integral() {
     const [movementStartAt, setMovementStartAt] = useState<number | null>(null);
     const [accelerationSamples, setAccelerationSamples] = useState<AccelerationSample[]>([]);
     const selectedAxis: AxisKey = "y";
-    const [accelerationPaintSelection, setAccelerationPaintSelection] = useState<PaintSelection | null>(null);
-    const [velocityPaintSelection, setVelocityPaintSelection] = useState<PaintSelection | null>(null);
+    const [accelerationRange, setAccelerationRange] = useState<TimeRange | null>(null);
+    const [velocityRange, setVelocityRange] = useState<TimeRange | null>(null);
     const waitingForAlignmentStandbyRef = useRef(false);
     const movementStartAtRef = useRef<number | null>(null);
     const isMeasurementStoppedRef = useRef(false);
-    const isAccelerationPaintingRef = useRef(false);
-    const isVelocityPaintingRef = useRef(false);
+    const isAccelerationDraggingRef = useRef(false);
+    const isVelocityDraggingRef = useRef(false);
 
     function applyStatusLine(line: string, receivedAt: number) {
         const payload = line.replace("STATUS:", "");
@@ -177,8 +177,8 @@ export function Integral() {
         isMeasurementStoppedRef.current = false;
         setMovementStartAt(null);
         setAccelerationSamples([]);
-        setAccelerationPaintSelection(null);
-        setVelocityPaintSelection(null);
+        setAccelerationRange(null);
+        setVelocityRange(null);
         setPhase("aligning");
         setStatusLabel("정렬중");
         setLastResponse("ALIGN REQUESTED");
@@ -230,8 +230,8 @@ export function Integral() {
         isMeasurementStoppedRef.current = false;
         setMovementStartAt(null);
         setAccelerationSamples([]);
-        setAccelerationPaintSelection(null);
-        setVelocityPaintSelection(null);
+        setAccelerationRange(null);
+        setVelocityRange(null);
         setPhase("starting");
         setStatusLabel("측정 준비");
         setLastResponse("START REQUESTED");
@@ -262,10 +262,14 @@ export function Integral() {
         }
     }
 
-    const accelerationSeries = createScalarSeries(selectedAxis, accelerationSamples.map((sample) => sample.value[selectedAxis]));
+    const accelerationScalarSamples = accelerationSamples.map((sample) => ({
+        timeSeconds: sample.timeSeconds,
+        value: sample.value[selectedAxis],
+    }));
+    const accelerationSeries = createScalarSeries(selectedAxis, accelerationScalarSamples.map((sample) => sample.value));
     const timeValues = accelerationSamples.map((sample) => sample.timeSeconds);
     const graphMaxTime = getGraphMaxTime(timeValues);
-    const integratedMotion = createIntegratedMotion(accelerationPaintSelection, velocityPaintSelection);
+    const integratedMotion = createIntegratedMotion(accelerationScalarSamples, accelerationRange, velocityRange);
     const velocitySeries = createScalarSeries(selectedAxis, integratedMotion.velocity.map((sample) => sample.value));
     const velocityTimeValues = integratedMotion.velocity.map((sample) => sample.timeSeconds);
     const positionSeries = createScalarSeries(selectedAxis, integratedMotion.position.map((sample) => sample.value));
@@ -276,70 +280,44 @@ export function Integral() {
     const isStartDisabled = phase !== "standby";
     const isMeasuring = phase === "starting" || phase === "moving";
 
-    function startAccelerationPaint(point: ScalarSample) {
-        isAccelerationPaintingRef.current = true;
-        setVelocityPaintSelection(null);
-        setAccelerationPaintSelection({
-            axis: selectedAxis,
-            markers: [normalizePaintMarker(point)],
-        });
+    function startAccelerationRange(timeSeconds: number) {
+        isAccelerationDraggingRef.current = true;
+        setVelocityRange(null);
+        setAccelerationRange({endTime: timeSeconds, startTime: timeSeconds});
     }
 
-    function moveAccelerationPaint(point: ScalarSample) {
-        if (!isAccelerationPaintingRef.current) {
+    function moveAccelerationRange(timeSeconds: number) {
+        if (!isAccelerationDraggingRef.current) {
             return;
         }
 
-        setVelocityPaintSelection(null);
-        setAccelerationPaintSelection((selection) => {
-            if (!selection || selection.axis !== selectedAxis) {
-                return {
-                    axis: selectedAxis,
-                    markers: [normalizePaintMarker(point)],
-                };
-            }
-
-            return {
-                ...selection,
-                markers: mergePaintMarker(selection.markers, point),
-            };
-        });
+        setVelocityRange(null);
+        setAccelerationRange((range) => range === null
+            ? {endTime: timeSeconds, startTime: timeSeconds}
+            : {...range, endTime: timeSeconds});
     }
 
-    function endAccelerationPaint() {
-        isAccelerationPaintingRef.current = false;
+    function endAccelerationRange() {
+        isAccelerationDraggingRef.current = false;
     }
 
-    function startVelocityPaint(point: ScalarSample) {
-        isVelocityPaintingRef.current = true;
-        setVelocityPaintSelection({
-            axis: selectedAxis,
-            markers: [normalizePaintMarker(point)],
-        });
+    function startVelocityRange(timeSeconds: number) {
+        isVelocityDraggingRef.current = true;
+        setVelocityRange({endTime: timeSeconds, startTime: timeSeconds});
     }
 
-    function moveVelocityPaint(point: ScalarSample) {
-        if (!isVelocityPaintingRef.current) {
+    function moveVelocityRange(timeSeconds: number) {
+        if (!isVelocityDraggingRef.current) {
             return;
         }
 
-        setVelocityPaintSelection((selection) => {
-            if (!selection || selection.axis !== selectedAxis) {
-                return {
-                    axis: selectedAxis,
-                    markers: [normalizePaintMarker(point)],
-                };
-            }
-
-            return {
-                ...selection,
-                markers: mergePaintMarker(selection.markers, point),
-            };
-        });
+        setVelocityRange((range) => range === null
+            ? {endTime: timeSeconds, startTime: timeSeconds}
+            : {...range, endTime: timeSeconds});
     }
 
-    function endVelocityPaint() {
-        isVelocityPaintingRef.current = false;
+    function endVelocityRange() {
+        isVelocityDraggingRef.current = false;
     }
 
     return (
@@ -397,43 +375,44 @@ export function Integral() {
                 <GraphPanel
                     isSelectable
                     maxTimeOverride={graphMaxTime}
-                    onPaintEnd={endAccelerationPaint}
-                    onPaintMove={moveAccelerationPaint}
-                    onPaintStart={startAccelerationPaint}
-                    paintMarkers={integratedMotion.accelerationMarkers}
+                    onRangeEnd={endAccelerationRange}
+                    onRangeMove={moveAccelerationRange}
+                    onRangeStart={startAccelerationRange}
+                    rangeMarkers={integratedMotion.accelerationMarkers}
                     selectedAxis={selectedAxis}
-                    selectedSelection={accelerationPaintSelection}
+                    selectedRange={accelerationRange}
                     title="시간-가속도"
                     unit="m/s²"
                     timeValues={timeValues}
                     series={accelerationSeries}
-                    footer={`${selectedAxis.toUpperCase()}축 / 가속도 마커 ${accelerationPaintSelection?.markers.length ?? 0}`}
+                    footer={`${selectedAxis.toUpperCase()}축 / 적분 구간 ${formatEffectiveRange(integratedMotion.accelerationMarkers, accelerationRange)}`}
                     emptyMessage={movementStartAt === null ? "이동 감지중" : "가속도 샘플 대기"}
                 />
                 <GraphPanel
                     isSelectable
                     maxTimeOverride={graphMaxTime}
-                    onPaintEnd={endVelocityPaint}
-                    onPaintMove={moveVelocityPaint}
-                    onPaintStart={startVelocityPaint}
-                    paintMarkers={integratedMotion.velocityMarkers}
+                    onRangeEnd={endVelocityRange}
+                    onRangeMove={moveVelocityRange}
+                    onRangeStart={startVelocityRange}
+                    rangeMarkers={integratedMotion.velocityMarkers}
                     selectedAxis={selectedAxis}
-                    selectedSelection={velocityPaintSelection}
+                    selectedRange={velocityRange}
                     title="시간-속도"
                     unit="m/s"
                     timeValues={velocityTimeValues}
                     series={velocitySeries}
-                    footer={`${selectedAxis.toUpperCase()}축 속도 ${formatCompactNumber(latestVelocity)} m/s / 속도 마커 ${velocityPaintSelection?.markers.length ?? 0}`}
-                    emptyMessage="가속도 그래프 영역 선택"
+                    footer={`${selectedAxis.toUpperCase()}축 속도 ${formatCompactNumber(latestVelocity)} m/s / 적분 구간 ${formatEffectiveRange(integratedMotion.velocityMarkers, velocityRange)}`}
+                    emptyMessage="가속도 그래프에서 시간 범위 드래그"
                 />
                 <GraphPanel
+                    showHoverCaption
                     maxTimeOverride={graphMaxTime}
-                    title="시간-위치"
+                    title="시간-변위"
                     unit="m"
                     timeValues={positionTimeValues}
                     series={positionSeries}
                     footer={`${selectedAxis.toUpperCase()}축 변위 ${formatCompactNumber(latestPosition)} m`}
-                    emptyMessage="속도 그래프 영역 선택"
+                    emptyMessage="속도 그래프에서 시간 범위 드래그"
                 />
             </motion.div>
 
@@ -454,12 +433,13 @@ function StatusCell({label, value}: {label: string; value: string}) {
 function GraphPanel({
     isSelectable = false,
     maxTimeOverride,
-    onPaintEnd,
-    onPaintMove,
-    onPaintStart,
-    paintMarkers = [],
+    onRangeEnd,
+    onRangeMove,
+    onRangeStart,
+    rangeMarkers = [],
     selectedAxis,
-    selectedSelection,
+    selectedRange,
+    showHoverCaption = false,
     title,
     unit,
     timeValues,
@@ -469,12 +449,13 @@ function GraphPanel({
 }: {
     isSelectable?: boolean;
     maxTimeOverride?: number;
-    onPaintEnd?(): void;
-    onPaintMove?(point: ScalarSample): void;
-    onPaintStart?(point: ScalarSample): void;
-    paintMarkers?: ScalarSample[];
+    onRangeEnd?(): void;
+    onRangeMove?(timeSeconds: number): void;
+    onRangeStart?(timeSeconds: number): void;
+    rangeMarkers?: ScalarSample[];
     selectedAxis?: AxisKey;
-    selectedSelection?: PaintSelection | null;
+    selectedRange?: TimeRange | null;
+    showHoverCaption?: boolean;
     title: string;
     unit: string;
     timeValues: number[];
@@ -523,12 +504,12 @@ function GraphPanel({
 
         updateHoverState(location);
 
-        if (!isSelectable || !hasData || !onPaintStart) {
+        if (!isSelectable || !hasData || !onRangeStart || event.button !== 0) {
             return;
         }
 
         event.currentTarget.setPointerCapture(event.pointerId);
-        onPaintStart(location.point);
+        onRangeStart(location.point.timeSeconds);
     }
 
     function handlePointerMove(event: ReactPointerEvent<SVGSVGElement>) {
@@ -536,11 +517,11 @@ function GraphPanel({
 
         updateHoverState(location);
 
-        if (!isSelectable || !hasData || !onPaintMove || event.buttons !== 1) {
+        if (!isSelectable || !hasData || !onRangeMove || event.buttons !== 1) {
             return;
         }
 
-        onPaintMove(location.point);
+        onRangeMove(location.point.timeSeconds);
     }
 
     function handlePointerUp(event: ReactPointerEvent<SVGSVGElement>) {
@@ -552,12 +533,12 @@ function GraphPanel({
             event.currentTarget.releasePointerCapture(event.pointerId);
         }
 
-        onPaintEnd?.();
+        onRangeEnd?.();
     }
 
     function handlePointerLeave() {
         setHoverState(null);
-        onPaintEnd?.();
+        onRangeEnd?.();
     }
 
     return (
@@ -582,13 +563,12 @@ function GraphPanel({
                     onPointerLeave={handlePointerLeave}
                 >
                     <GraphGrid maxAbs={maxAbs} maxTime={maxTime}/>
-                    {selectedSelection && selectedAxis ? (
+                    {selectedRange && selectedAxis ? (
                         <GraphSelectionArea
+                            color={getAxisColor(selectedAxis)}
+                            markers={rangeMarkers}
                             maxAbs={maxAbs}
                             maxTime={maxTime}
-                            selectedAxis={selectedAxis}
-                            paintMarkers={paintMarkers}
-                            selectedSelection={selectedSelection}
                         />
                     ) : null}
                     {hasData ? (
@@ -599,6 +579,9 @@ function GraphPanel({
                     ) : null}
                 </svg>
                 <GraphAxisOverlay maxAbs={maxAbs} maxTime={maxTime}/>
+                {showHoverCaption && hoverState ? (
+                    <GraphHoverCaption hoverState={hoverState} unit={unit}/>
+                ) : null}
 
                 {!hasData && (
                     <div className="absolute inset-0 grid place-items-center">
@@ -745,49 +728,77 @@ function GraphHoverGuide({hoverState, maxAbs}: {hoverState: GraphHoverState; max
     );
 }
 
+function GraphHoverCaption({hoverState, unit}: {hoverState: GraphHoverState; unit: string}) {
+    const isRightSide = hoverState.x > GRAPH_WIDTH * 0.62;
+
+    return (
+        <div
+            className="pointer-events-none absolute z-10 min-w-36 border border-white/15 bg-black/90 px-3 py-2 text-xs text-white shadow-lg"
+            style={{
+                left: `${(hoverState.x / GRAPH_WIDTH) * 100}%`,
+                top: `${(hoverState.y / GRAPH_HEIGHT) * 100}%`,
+                transform: isRightSide ? "translate(-105%, -50%)" : "translate(8%, -50%)",
+            }}
+        >
+            <p className="font-semibold text-white">t = {formatHoverNumber(hoverState.timeSeconds)} s</p>
+            <div className="mt-2 grid gap-1">
+                {hoverState.values.map((item) => (
+                    <p key={item.label} className="flex items-center justify-between gap-3 text-white/70">
+                        <span className="flex items-center gap-1">
+                            <span className="size-2" style={{backgroundColor: item.color}}/>
+                            {item.label}
+                        </span>
+                        <span className="font-semibold text-white">
+                            {formatHoverNumber(item.value)} {unit}
+                        </span>
+                    </p>
+                ))}
+            </div>
+        </div>
+    );
+}
+
 function GraphSelectionArea({
+    color,
+    markers,
     maxAbs,
     maxTime,
-    paintMarkers,
-    selectedAxis,
-    selectedSelection,
 }: {
+    color: string;
+    markers: ScalarSample[];
     maxAbs: number;
     maxTime: number;
-    paintMarkers: ScalarSample[];
-    selectedAxis: AxisKey;
-    selectedSelection: PaintSelection;
 }) {
-    const markers = paintMarkers.length > 0 ? paintMarkers : selectedSelection.markers;
-
-    if (selectedSelection.axis !== selectedAxis || markers.length < 2) {
+    // Draw only the span that is actually integrated (the retained-data clamp), so the
+    // band never extends into the dataless left region of a rolled-over buffer.
+    if (markers.length < 2) {
         return null;
     }
 
-    const selectedColor = getAxisColor(selectedAxis);
     const startTime = clamp(markers[0].timeSeconds, 0, maxTime);
     const endTime = clamp(markers[markers.length - 1].timeSeconds, 0, maxTime);
+    const startX = getGraphX(startTime, maxTime);
+    const endX = getGraphX(endTime, maxTime);
     const zeroY = getGraphY(0, maxAbs);
     const areaPoints = [
-        `${getGraphX(startTime, maxTime).toFixed(2)},${zeroY.toFixed(2)}`,
+        `${startX.toFixed(2)},${zeroY.toFixed(2)}`,
         ...markers.map((point) => `${getGraphX(point.timeSeconds, maxTime).toFixed(2)},${getGraphY(point.value, maxAbs).toFixed(2)}`),
-        `${getGraphX(endTime, maxTime).toFixed(2)},${zeroY.toFixed(2)}`,
+        `${endX.toFixed(2)},${zeroY.toFixed(2)}`,
     ].join(" ");
 
     return (
         <>
-            <polygon fill={selectedColor} opacity="0.22" points={areaPoints}/>
-            <polyline
-                fill="none"
-                points={markers.map((point) => `${getGraphX(point.timeSeconds, maxTime).toFixed(2)},${getGraphY(point.value, maxAbs).toFixed(2)}`).join(" ")}
-                stroke={selectedColor}
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth="1.5"
-                vectorEffect="non-scaling-stroke"
+            <rect
+                x={startX}
+                y={PLOT_TOP}
+                width={Math.max(endX - startX, 1)}
+                height={PLOT_BOTTOM - PLOT_TOP}
+                fill={color}
+                opacity="0.12"
             />
-            <line x1={getGraphX(startTime, maxTime)} y1={PLOT_TOP} x2={getGraphX(startTime, maxTime)} y2={PLOT_BOTTOM} stroke={selectedColor} strokeWidth="1.5"/>
-            <line x1={getGraphX(endTime, maxTime)} y1={PLOT_TOP} x2={getGraphX(endTime, maxTime)} y2={PLOT_BOTTOM} stroke={selectedColor} strokeWidth="1.5"/>
+            <polygon fill={color} opacity="0.3" points={areaPoints}/>
+            <line x1={startX} y1={PLOT_TOP} x2={startX} y2={PLOT_BOTTOM} stroke={color} strokeWidth="1.5"/>
+            <line x1={endX} y1={PLOT_TOP} x2={endX} y2={PLOT_BOTTOM} stroke={color} strokeWidth="1.5"/>
         </>
     );
 }
@@ -886,10 +897,14 @@ function createScalarSeries(axis: AxisKey, values: number[]): GraphSeries[] {
     ];
 }
 
-function createIntegratedMotion(accelerationSelection: PaintSelection | null, velocitySelection: PaintSelection | null): IntegratedMotion {
-    const accelerationMarkers = createResampledMarkers(accelerationSelection);
+function createIntegratedMotion(
+    accelerationSamples: ScalarSample[],
+    accelerationRange: TimeRange | null,
+    velocityRange: TimeRange | null,
+): IntegratedMotion {
+    const accelerationMarkers = resampleRange(accelerationSamples, accelerationRange);
     const velocity = integrateSamples(accelerationMarkers);
-    const velocityMarkers = createResampledMarkers(velocitySelection);
+    const velocityMarkers = resampleRange(velocity, velocityRange);
     const position = integrateSamples(velocityMarkers);
 
     return {
@@ -900,18 +915,19 @@ function createIntegratedMotion(accelerationSelection: PaintSelection | null, ve
     };
 }
 
-function createResampledMarkers(selection: PaintSelection | null) {
-    if (!selection || selection.markers.length < 2) {
+function resampleRange(samples: ScalarSample[], range: TimeRange | null): ScalarSample[] {
+    if (!range || samples.length < 2) {
         return [];
     }
 
-    const markers = selection.markers.toSorted((a, b) => a.timeSeconds - b.timeSeconds);
-    const values = markers.map((marker) => marker.value);
-    const timeValues = markers.map((marker) => marker.timeSeconds);
-    const startTime = timeValues[0];
-    const endTime = timeValues[timeValues.length - 1];
+    const timeValues = samples.map((sample) => sample.timeSeconds);
+    const values = samples.map((sample) => sample.value);
+    const dataStartTime = timeValues[0];
+    const dataEndTime = timeValues[timeValues.length - 1];
+    const startTime = clamp(Math.min(range.startTime, range.endTime), dataStartTime, dataEndTime);
+    const endTime = clamp(Math.max(range.startTime, range.endTime), dataStartTime, dataEndTime);
 
-    if (endTime <= startTime) {
+    if (endTime - startTime < INTEGRATION_DT) {
         return [];
     }
 
@@ -945,23 +961,6 @@ function integrateSamples(samples: ScalarSample[]) {
     }
 
     return integratedSamples;
-}
-
-function normalizePaintMarker(point: ScalarSample): ScalarSample {
-    return {
-        timeSeconds: Math.max(0, Math.round(point.timeSeconds / INTEGRATION_DT) * INTEGRATION_DT),
-        value: point.value,
-    };
-}
-
-function mergePaintMarker(markers: ScalarSample[], point: ScalarSample) {
-    const marker = normalizePaintMarker(point);
-    const markerIndex = markers.findIndex((item) => Math.abs(item.timeSeconds - marker.timeSeconds) < INTEGRATION_DT / 2);
-    const nextMarkers = markerIndex >= 0
-        ? markers.map((item, index) => index === markerIndex ? marker : item)
-        : [...markers, marker];
-
-    return nextMarkers.toSorted((a, b) => a.timeSeconds - b.timeSeconds);
 }
 
 function createIntegrationMarkers(timeValues: number[], values: number[], startTime: number, endTime: number): ScalarSample[] {
@@ -1007,6 +1006,28 @@ function interpolateScalar(timeValues: number[], values: number[], targetTime: n
 
 function getAxisColor(axis: AxisKey) {
     return AXIS_OPTIONS.find((item) => item.key === axis)?.color ?? "#ffffff";
+}
+
+function formatEffectiveRange(markers: ScalarSample[], range: TimeRange | null) {
+    if (!range) {
+        return "미선택";
+    }
+
+    if (markers.length < 2) {
+        return "구간 내 데이터 없음";
+    }
+
+    // Report what was actually integrated (clamped to retained data), never the raw drag.
+    return `${formatCompactNumber(markers[0].timeSeconds)} ~ ${formatCompactNumber(markers[markers.length - 1].timeSeconds)} s`;
+}
+
+function formatHoverNumber(value: number) {
+    const normalized = Math.abs(value) < 0.0001 ? 0 : value;
+
+    return new Intl.NumberFormat("en-US", {
+        maximumFractionDigits: Math.abs(normalized) < 1 ? 4 : 3,
+        minimumFractionDigits: 0,
+    }).format(normalized);
 }
 
 function clamp(value: number, min: number, max: number) {

@@ -24,6 +24,7 @@ type SerialPortLike = {
     close(): Promise<void>;
     open(options: { baudRate: number }): Promise<void>;
     getInfo(): { usbVendorId?: number; usbProductId?: number };
+    setSignals?(signals: { dataTerminalReady?: boolean; requestToSend?: boolean; break?: boolean }): Promise<void>;
     readable: ReadableStream<Uint8Array> | null;
     writable: WritableStream<Uint8Array> | null;
 };
@@ -115,7 +116,16 @@ class Serial {
                 this.startReadLoop();
             }
 
-            await this.waitForLine((line) => line.startsWith("META:VERSION:"), 5000);
+            // Some USB-serial adapters/drivers don't reset the board on open (or it already
+            // booted), so the one-shot boot banner (META / STATUS:WAITING) is emitted before
+            // the read loop is listening and then never repeats — forcing a manual RESET.
+            // Pulse DTR to trigger the ATmega auto-reset now that we ARE listening, then drop
+            // any pre-reset leftovers so we wait for the fresh post-reset banner.
+            await this.pulseDtrReset();
+            this.recentLines = [];
+            this.lineBuffer = "";
+
+            await this.waitForLine((line) => line.startsWith("META:VERSION:"), 6000);
 
             const waiting = await this.waitForLine((line) => line === "STATUS:WAITING", 5000);
 
@@ -214,6 +224,31 @@ class Serial {
         this.reader = this.port.readable.getReader();
 
         void this.readLoop();
+    }
+
+    private async pulseDtrReset() {
+        const port = this.port;
+
+        if (!port?.setSignals) {
+            return;
+        }
+
+        try {
+            // Toggle DTR/RTS through a full cycle so the ATmega auto-reset fires regardless
+            // of adapter polarity, re-running setup() (and its one-shot META/STATUS banner).
+            await port.setSignals({dataTerminalReady: true, requestToSend: true});
+            await this.delay(60);
+            await port.setSignals({dataTerminalReady: false, requestToSend: false});
+            await this.delay(120);
+            await port.setSignals({dataTerminalReady: true, requestToSend: true});
+            await this.delay(80);
+        } catch (error) {
+            console.warn("[Serial] DTR reset pulse not supported/failed", error);
+        }
+    }
+
+    private delay(ms: number): Promise<void> {
+        return new Promise((resolve) => window.setTimeout(resolve, ms));
     }
 
     private isPortOpen() {

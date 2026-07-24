@@ -34,6 +34,7 @@ type RawNavigationSample = {
 
 type PathHoverPoint = {
     distance: number;
+    index: number;
     viewX: number;
     viewY: number;
 };
@@ -345,19 +346,38 @@ function NavigationMap({
     scale: number;
 }) {
     const svgRef = useRef<SVGSVGElement | null>(null);
-    const [hoverPoint, setHoverPoint] = useState<PathHoverPoint | null>(null);
-    const pathViewPoints = samples.map((sample) => {
+    const [hoverIndex, setHoverIndex] = useState<number | null>(null);
+    const pathViewPoints: PathHoverPoint[] = [];
+    let traveledDistance = 0;
+    let previousPosition: Vector2Value = {x: 0, y: 0};
+
+    samples.forEach((sample, index) => {
+        traveledDistance += Math.hypot(
+            sample.position.x - previousPosition.x,
+            sample.position.y - previousPosition.y,
+        );
+        previousPosition = sample.position;
+
         const view = mapToViewBox(sample.position, scale);
 
-        return {
-            distance: Math.hypot(sample.position.x, sample.position.y),
+        pathViewPoints.push({
+            distance: traveledDistance,
+            index,
             viewX: view.x,
             viewY: view.y,
-        };
+        });
     });
+
     const pathPoints = pathViewPoints
         .map((point) => `${point.viewX.toFixed(2)},${point.viewY.toFixed(2)}`)
         .join(" ");
+    const hoverPoint = hoverIndex === null ? null : pathViewPoints[hoverIndex] ?? null;
+    const hoverPathPoints = hoverPoint === null
+        ? ""
+        : pathViewPoints
+            .slice(0, hoverPoint.index + 1)
+            .map((point) => `${point.viewX.toFixed(2)},${point.viewY.toFixed(2)}`)
+            .join(" ");
     const currentPoint = mapToViewBox(samples.at(-1)?.position ?? {x: 0, y: 0}, scale);
     const currentPosition = samples.at(-1)?.position ?? {x: 0, y: 0};
     const isCompleted = phase === "completed" && samples.length > 0;
@@ -368,7 +388,7 @@ function NavigationMap({
         const screenCTM = svg?.getScreenCTM();
 
         if (!svg || !screenCTM || pathViewPoints.length === 0) {
-            setHoverPoint(null);
+            setHoverIndex(null);
             return;
         }
 
@@ -387,7 +407,7 @@ function NavigationMap({
             }
         }
 
-        setHoverPoint(nearest);
+        setHoverIndex(nearest === null ? null : nearest.index);
     }
 
     return (
@@ -398,7 +418,7 @@ function NavigationMap({
             viewBox={`0 0 ${MAP_SIZE} ${MAP_SIZE}`}
             preserveAspectRatio="xMidYMid meet"
             onPointerMove={updateHoverPoint}
-            onPointerLeave={() => setHoverPoint(null)}
+            onPointerLeave={() => setHoverIndex(null)}
         >
             <rect width={MAP_SIZE} height={MAP_SIZE} fill="black"/>
             {gridLines.map((line) => (
@@ -413,8 +433,8 @@ function NavigationMap({
                 <line x1={MAP_CENTER} y1={MAP_CENTER} x2={MAP_CENTER} y2={MAP_CENTER - 160} stroke="#86efac" strokeDasharray="8 8" strokeWidth="3"/>
                 <polygon points={`${MAP_CENTER + 176},${MAP_CENTER} ${MAP_CENTER + 150},${MAP_CENTER - 10} ${MAP_CENTER + 150},${MAP_CENTER + 10}`} fill="#f87171"/>
                 <polygon points={`${MAP_CENTER},${MAP_CENTER - 176} ${MAP_CENTER - 10},${MAP_CENTER - 150} ${MAP_CENTER + 10},${MAP_CENTER - 150}`} fill="#86efac"/>
-                <text x={MAP_CENTER + 186} y={MAP_CENTER + 7} fill="#f87171" fontSize="20" fontWeight="700">S-X</text>
-                <text x={MAP_CENTER + 12} y={MAP_CENTER - 186} fill="#86efac" fontSize="20" fontWeight="700">S-Y</text>
+                <text x={MAP_CENTER + 186} y={MAP_CENTER + 9} fill="#f87171" fontSize="24" fontWeight="700">S-X</text>
+                <text x={MAP_CENTER + 13} y={MAP_CENTER - 186} fill="#86efac" fontSize="24" fontWeight="700">S-Y</text>
             </g>
             <circle cx={MAP_CENTER} cy={MAP_CENTER} r="8" fill="white"/>
             <circle cx={MAP_CENTER} cy={MAP_CENTER} r="18" fill="none" stroke="rgba(255,255,255,0.35)" strokeWidth="2"/>
@@ -469,36 +489,34 @@ function NavigationMap({
             <circle cx={currentPoint.x} cy={currentPoint.y} r="8" fill="#60a5fa"/>
             <circle cx={currentPoint.x} cy={currentPoint.y} r="18" fill="none" stroke="rgba(96,165,250,0.36)" strokeWidth="3"/>
             {isCompleted ? (
-                <g transform={`translate(${Math.min(currentPoint.x + 24, MAP_SIZE - 250)} ${Math.max(currentPoint.y - 58, 48)})`}>
-                    <rect width="226" height="48" fill="rgba(0,0,0,0.82)" stroke="rgba(255,255,255,0.18)"/>
-                    <text x="12" y="19" fill="rgba(255,255,255,0.55)" fontSize="12" fontWeight="700" letterSpacing="2">FINAL POSITION</text>
-                    <text x="12" y="37" fill="white" fontSize="16" fontWeight="700">
-                        X {formatMetric(currentPosition.x)} m / Y {formatMetric(currentPosition.y)} m
-                    </text>
+                <g transform={`translate(${Math.min(currentPoint.x + 26, MAP_SIZE - 326)} ${Math.max(currentPoint.y - 148, 20)})`}>
+                    <rect width="300" height="130" fill="rgba(0,0,0,0.86)" stroke="rgba(255,255,255,0.22)"/>
+                    <text x="18" y="32" fill="rgba(255,255,255,0.55)" fontSize="20" fontWeight="700" letterSpacing="2">FINAL POSITION</text>
+                    <text x="18" y="76" fill="white" fontSize="34" fontWeight="700">X {formatMetric(currentPosition.x)} m</text>
+                    <text x="18" y="112" fill="white" fontSize="34" fontWeight="700">Y {formatMetric(currentPosition.y)} m</text>
                 </g>
             ) : null}
             {hoverPoint ? (
                 <g pointerEvents="none">
-                    <line
-                        x1={MAP_CENTER}
-                        y1={MAP_CENTER}
-                        x2={hoverPoint.viewX}
-                        y2={hoverPoint.viewY}
-                        stroke="rgba(250,204,21,0.75)"
-                        strokeDasharray="6 6"
-                        strokeWidth="2"
+                    <polyline
+                        fill="none"
+                        points={`${MAP_CENTER},${MAP_CENTER} ${hoverPathPoints}`}
+                        stroke="#facc15"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        strokeWidth="5"
                         vectorEffect="non-scaling-stroke"
                     />
-                    <circle cx={hoverPoint.viewX} cy={hoverPoint.viewY} r="7" fill="#facc15" stroke="black" strokeWidth="1.5"/>
-                    <g transform={`translate(${Math.min(hoverPoint.viewX + 20, MAP_SIZE - 208)} ${Math.max(hoverPoint.viewY - 54, 16)})`}>
-                        <rect width="196" height="44" fill="rgba(0,0,0,0.85)" stroke="rgba(250,204,21,0.4)"/>
-                        <text x="12" y="18" fill="rgba(255,255,255,0.55)" fontSize="12" fontWeight="700">원점 거리</text>
-                        <text x="12" y="35" fill="#facc15" fontSize="16" fontWeight="700">{formatMetric(hoverPoint.distance)} m</text>
+                    <circle cx={hoverPoint.viewX} cy={hoverPoint.viewY} r="10" fill="#facc15" stroke="black" strokeWidth="2"/>
+                    <g transform={`translate(${Math.min(hoverPoint.viewX + 26, MAP_SIZE - 306)} ${Math.max(hoverPoint.viewY - 110, 20)})`}>
+                        <rect width="280" height="92" fill="rgba(0,0,0,0.88)" stroke="rgba(250,204,21,0.42)"/>
+                        <text x="18" y="32" fill="rgba(255,255,255,0.55)" fontSize="20" fontWeight="700">경로 거리</text>
+                        <text x="18" y="74" fill="#facc15" fontSize="34" fontWeight="700">{formatMetric(hoverPoint.distance)} m</text>
                     </g>
                 </g>
             ) : null}
-            <text x={MAP_SIZE - 58} y={MAP_CENTER - 14} fill="#f87171" fontSize="24" fontWeight="700">+X</text>
-            <text x={MAP_CENTER + 14} y={58} fill="#86efac" fontSize="24" fontWeight="700">+Y</text>
+            <text x={MAP_SIZE - 66} y={MAP_CENTER - 15} fill="#f87171" fontSize="28" fontWeight="700">+X</text>
+            <text x={MAP_CENTER + 15} y={62} fill="#86efac" fontSize="28" fontWeight="700">+Y</text>
         </svg>
     );
 }
@@ -507,7 +525,7 @@ function StatusCell({label, value}: {label: string; value: string}) {
     return (
         <div className="border border-white/10 bg-black/40 px-4 py-3">
             <p className="text-xs font-semibold text-white/40 uppercase">{label}</p>
-            <p className="mt-2 truncate text-sm font-semibold text-white">{value}</p>
+            <p className="mt-2 truncate text-base font-semibold text-white">{value}</p>
         </div>
     );
 }
